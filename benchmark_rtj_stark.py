@@ -134,6 +134,17 @@ def entity_name(info: dict[str, Any]) -> str:
 
 def entity_fields(info: dict[str, Any]) -> list[str]:
     name = entity_name(info)
+    if "asin" in info:
+        categories = flatten(info.get("category", []))
+        features = flatten(info.get("feature", []))
+        description = flatten(info.get("description", []))
+        fields = [
+            f"title: {name}",
+            f"brand: {info.get('brand', '')}; category: {categories}",
+            f"features: {features[:400]}",
+            f"description: {description[:400]}",
+        ]
+        return [field if field.split(":", 1)[-1].strip() else "" for field in fields]
     if info.get("details"):
         detail_text = flatten(info.get("details", {}))
     elif info.get("abstract"):
@@ -150,6 +161,12 @@ def entity_fields(info: dict[str, Any]) -> list[str]:
 
 def entity_document(info: dict[str, Any]) -> str:
     """Compact entity document for scalable exact-L12 retrieval."""
+    if "asin" in info:
+        fields = entity_fields(info)
+        # Keep the million-product cache tractable while retaining the query
+        # attributes most often used by STaRK-Amazon: title, brand, category,
+        # product features, and description.
+        return "\n".join(field for field in fields if field)[:800]
     return "\n".join(field for field in entity_fields(info) if field)
 
 
@@ -261,7 +278,7 @@ def build_graph(edge_index: np.ndarray, edge_types: np.ndarray, n_nodes: int) ->
         offsets = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64)
         return offsets, neighbors[order].astype(np.int32), edge_types[order].astype(np.int8)
 
-    print("indexing directed PrimeKG adjacency")
+    print("indexing directed graph adjacency")
     out = index(src, dst)
     inc = index(dst, src)
     return DirectedGraph(*out, *inc)
@@ -939,7 +956,8 @@ def main() -> None:
     parser.add_argument("--train-fraction", type=float, default=0.05)
     parser.add_argument("--train-queries", type=int, default=None,
                         help="optional absolute override for smoke tests")
-    parser.add_argument("--eval-split", choices=("val", "test-0.1"), default="test-0.1")
+    parser.add_argument("--eval-split", choices=("val", "test", "test-0.1"),
+                        default="test-0.1")
     parser.add_argument("--test-queries", type=int, default=280)
     parser.add_argument("--candidate-k", type=int, default=100)
     parser.add_argument("--candidate-mode", choices=("l12", "graph"), default="graph",
@@ -971,6 +989,10 @@ def main() -> None:
                         help="embed one compact document per node for large SKBs")
     parser.add_argument("--encode-batch-size", type=int, default=256)
     parser.add_argument("--encode-candidates-only", action="store_true")
+    parser.add_argument("--candidate-limit", type=int, default=None,
+                        help="fixed seeded candidate-universe sample for closed-world pilots")
+    parser.add_argument("--eligible-query-only", action="store_true",
+                        help="keep queries with a gold answer in the sampled candidate universe")
     parser.add_argument("--inspect-contexts", type=int, default=3,
                         help="print and save structural audits before training")
     parser.add_argument("--epochs", type=int, default=1)
@@ -1042,31 +1064,56 @@ def main() -> None:
     reverse_counterpart_rate = float(np.mean(reverse_checks))
     print(f"sampled reverse-edge counterpart rate={reverse_counterpart_rate:.3f}")
 
-    qa = pd.read_csv(args.data_root / "qa/stark_qa/stark_qa.csv").set_index("id")
-    official_train_ids = load_ids(args.data_root / "qa/split/train.index")
-    train_count = (args.train_queries if args.train_queries is not None else
-                   max(1, round(len(official_train_ids) * args.train_fraction)))
-    train_rng = np.random.default_rng(args.seed)
-    train_ids = train_rng.choice(official_train_ids, size=train_count, replace=False).tolist()
-    print(f"training on {len(train_ids)}/{len(official_train_ids)} official train queries "
-          f"({len(train_ids) / len(official_train_ids):.1%})")
-    test_ids = load_ids(args.data_root / f"qa/split/{args.eval_split}.index")[:args.test_queries]
-    qids = train_ids + test_ids
-    queries = [str(qa.loc[qid, "query"]) for qid in qids]
-    answers = [set(map(int, ast.literal_eval(str(qa.loc[qid, "answer_ids"])))) for qid in qids]
     candidate_type_names = ({"paper"} if args.dataset == "mag" else
                             {"product"} if args.dataset == "amazon" else
                             set(node_type_dict.values()))
     candidate_type_ids = sorted(index for index, name in node_type_dict.items()
                                 if name in candidate_type_names)
     candidate_mask = np.isin(node_types, candidate_type_ids)
+    if args.candidate_limit is not None:
+        eligible_nodes = np.flatnonzero(candidate_mask)
+        if not 0 < args.candidate_limit <= len(eligible_nodes):
+            raise ValueError("--candidate-limit must be within the eligible universe")
+        sampled = np.random.default_rng(args.seed).choice(
+            eligible_nodes, size=args.candidate_limit, replace=False
+        )
+        candidate_mask[:] = False
+        candidate_mask[sampled] = True
     print(f"eligible candidate node types={candidate_type_ids}: "
           f"{candidate_mask.sum():,}/{len(candidate_mask):,} graph nodes")
+
+    qa = pd.read_csv(args.data_root / "qa/stark_qa/stark_qa.csv").set_index("id")
+    official_train_ids = load_ids(args.data_root / "qa/split/train.index")
+    eval_pool = load_ids(args.data_root / f"qa/split/{args.eval_split}.index")
+    answer_for = lambda qid: set(map(
+        int, ast.literal_eval(str(qa.loc[qid, "answer_ids"]))))
+    if args.eligible_query_only:
+        if args.candidate_limit is None:
+            raise ValueError("--eligible-query-only requires --candidate-limit")
+        universe = set(np.flatnonzero(candidate_mask).tolist())
+        official_train_ids = [qid for qid in official_train_ids
+                              if answer_for(qid) & universe]
+        eval_pool = [qid for qid in eval_pool if answer_for(qid) & universe]
+        print(f"closed-world eligible queries: train={len(official_train_ids):,}, "
+              f"{args.eval_split}={len(eval_pool):,}")
+    reference_train_count = len(load_ids(args.data_root / "qa/split/train.index"))
+    train_count = (args.train_queries if args.train_queries is not None else
+                   max(1, round(reference_train_count * args.train_fraction)))
+    train_count = min(train_count, len(official_train_ids))
+    train_rng = np.random.default_rng(args.seed)
+    train_ids = train_rng.choice(official_train_ids, size=train_count, replace=False).tolist()
+    print(f"training on {len(train_ids)}/{reference_train_count} official train queries "
+          f"({len(train_ids) / reference_train_count:.1%})")
+    test_ids = eval_pool[:args.test_queries]
+    qids = train_ids + test_ids
+    queries = [str(qa.loc[qid, "query"]) for qid in qids]
+    answers = [answer_for(qid) for qid in qids]
 
     encoder = SentenceTransformer(EMBEDDING_MODEL, local_files_only=True)
     field_cache = (args.artifacts / "rtj_entity_fields_l12_fp16.npz"
                    if args.dataset == "prime" and not args.single_field_doc else
-                   args.artifacts / (f"rtj_{args.dataset}_candidate_doc_l12_fp16.npz"
+                   args.artifacts / (f"rtj_{args.dataset}_candidate_doc_l12_fp16"
+                                     f"{'_sample' + str(args.candidate_limit) + '_seed' + str(args.seed) if args.candidate_limit else ''}.npz"
                                      if args.encode_candidates_only else
                                      f"rtj_{args.dataset}_entity_doc_l12_fp16.npz"))
     raw_fields, present = load_or_encode_fields(
@@ -1199,8 +1246,9 @@ def main() -> None:
         context_entities = sorted({
             node
             for facts in selected_facts.values()
-            for fact in facts if isinstance(fact, GraphFact)
-            for node in (fact.source, fact.target)
+            for fact in facts
+            for node in ((fact.source, fact.target)
+                         if isinstance(fact, GraphFact) else (fact[2],))
             if not present[node, 0]
         })
         if context_entities:
@@ -1325,7 +1373,12 @@ def main() -> None:
             entity_nodes = {cand + 1} | {
                 node + 1 for fact in facts for node in (fact.source, fact.target)
             }
-            edge_parent_rows = [parents for parents in linked_context.parents if parents]
+            edge_parent_rows = [
+                parents for parents, table in zip(
+                    linked_context.parents, linked_context.table
+                )
+                if table == 2 and parents
+            ]
             assert all(len(parents) == 2 and set(parents) <= entity_nodes
                        for parents in edge_parent_rows)
             audit_samples.append({

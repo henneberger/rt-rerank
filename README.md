@@ -10,11 +10,17 @@ feature ranker improves frozen MiniLM-L12 retrieval from **14.51% to 16.17%
 MRR**, from **8.21% to 10.36% Hit@1**, and from **23.00% to 25.81%
 Recall@20**.
 
+On a separate closed-world STaRK-Amazon pilot, the validation-selected ranker
+improves held-out MRR from **53.12% to 54.64%** and Hit@1 from **42.06% to
+44.39%** over 214 test queries. This Amazon result uses a fixed random sample
+of 25,000 products and is therefore evidence about reranking, not an official
+leaderboard submission.
+
 There is no hybrid search or result-list fusion. Every reported condition uses
 the same frozen top-100 candidates. RT-J assigns one direct score to each
 query-candidate record using the paper-compatible embeddings and checkpoint.
 
-## Result
+## PrimeKG result
 
 All metrics average over every test query, including queries whose frozen top
 100 contains no correct answer.
@@ -203,6 +209,90 @@ This experiment is not an official submission, so rank 10 is an inserted
 reference position. The leaderboard also mixes sparse, dense, graph, 7B, and
 proprietary systems; it is not an architecture-controlled comparison.
 
+## Amazon held-out pilot
+
+The Amazon experiment tests the same direct-reranking claim at a tractable
+scale. A seed-7 random sample fixes 25,000 candidate products before query
+filtering. Their one-hop `also_buy` and `also_view` neighborhoods expand the
+context graph to 88,626 nodes and 149,257 real directed edges. Context-only
+neighbors can provide features but can never enter the ranked candidate list.
+
+The retained benchmark slices contain 2,202 training, 190 validation, and 214
+test queries with at least one answer in the fixed universe. The model trains
+on 550 queries (25%), selects the correction bound on validation, and is
+reported once on all 214 separate test queries.
+
+| Direct ranking | Hit@1 | Hit@5 | Hit@10 | Recall@20 | MRR | MRR@10 | NDCG@10 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Frozen MiniLM-L12 | 42.06% | **66.82%** | **74.77%** | **81.62%** | 53.12% | 52.23% | 56.16% |
+| **FK-linked RT-J feature ranker** | **44.39%** | 66.36% | 74.30% | 81.39% | **54.64%** | **53.71%** | **57.12%** |
+
+The paired MRR improvement is **+1.53 percentage points**, bootstrap 95%
+confidence interval **[+0.20, +3.00] points** (`p=0.029`). MRR@10 improves by
+**+1.49 points**, CI **[+0.15, +3.00]** (`p=0.035`). Hit@10 and Recall@20 are
+slightly lower, so this is specifically an improvement in top-ranking quality,
+not every retrieval metric.
+
+The selected context uses hierarchical query-clause rows, candidate text and
+numeric features, up to eight query-selected relation facts, four textual
+fields from linked neighbor products, and explicit relation/direction cells.
+A balanced binary relevance objective prevents the near-constant correction
+observed with listwise training on this slice. The final direct score is:
+
+```text
+score(product) = L12_similarity + 0.0375 * tanh(RT-J_feature_correction)
+```
+
+The complete held-out result and per-candidate scores are saved in
+[results/rtj_amazon_closed25k_star_hrel_bce_test214_25pct_cap0375](results/rtj_amazon_closed25k_star_hrel_bce_test214_25pct_cap0375).
+
+### Real Amazon context
+
+This example is saved from the held-out run:
+
+> I'm looking for a swim training snorkel that has a noticeable difference in
+> fit with and without a swimming cap. The one I currently have always needs
+> tape to keep it steady. Any suggestions?
+
+Gold candidate: `MP Michael Phelps Focus Restrictor, Neon`.
+
+Selected graph facts include:
+
+- `outgoing also_view: POWERBREATHER Sport`
+- `outgoing also_view: FINIS Snorkel Dry Top`
+- `incoming also_view: Aqua Sphere Michael Phelps Race Swim Cap`
+- `incoming also_view: MP Michael Phelps Focus Swim Snorkel`
+- `outgoing also_buy: MP Michael Phelps Focus Swim Snorkel`
+
+The relational context joins the product with both the swim-cap condition and
+closely related snorkel products instead of concatenating those facts into an
+unstructured retrieval document.
+
+### Amazon leaderboard reference
+
+Inserted by raw MRR beside the official full synthesized-test baselines, the
+pilot would appear third:
+
+| Visual rank | Method | Hit@1 | Hit@5 | Recall@20 | MRR |
+|---:|---|---:|---:|---:|---:|
+| 1 | ColBERTv2 | 46.10% | 66.02% | 53.44% | 55.51% |
+| 2 | BM25 | 44.94% | 67.42% | 53.77% | 55.30% |
+| **3†** | **RT-J feature reranker pilot** | **44.39%** | **66.36%** | **81.39%** | **54.64%** |
+| 4 | GritLM-7b | 42.08% | 66.87% | 56.52% | 53.46% |
+| 5 | Voyage-L2-instruct | 40.93% | 64.37% | 54.28% | 51.60% |
+| 6 | Multi-ada-002 | 40.07% | 64.98% | 55.12% | 51.55% |
+| 7 | Ada-002 | 39.16% | 62.73% | 53.29% | 50.35% |
+| 8 | ANCE | 30.96% | 51.06% | 41.95% | 40.66% |
+| 9 | QAGNN | 26.56% | 50.01% | 52.05% | 37.75% |
+| 10 | LLM2Vec | 21.74% | 41.65% | 33.22% | 31.47% |
+| 11 | DPR | 15.29% | 47.93% | 44.49% | 30.20% |
+
+**†This is a visual reference, not a valid leaderboard rank.** The official
+systems rank all 957,192 Amazon products over the complete query split. The
+pilot ranks 25,000 products and evaluates only queries with an answer in that
+fixed universe; its unusually high Recall@20 reflects that conditional
+protocol. A full-corpus run is required before claiming an official position.
+
 ## Reproduce
 
 Create an environment and install the Python dependencies:
@@ -287,6 +377,52 @@ python benchmark_rtj_stark.py \
   --save-scores
 ```
 
+For the Amazon pilot, first place the complete STaRK-Amazon files under
+`data/stark-amazon`, then construct the fixed candidate universe and its
+one-hop context graph:
+
+```bash
+python prepare_amazon_pilot.py \
+  --source data/stark-amazon \
+  --output data/stark-amazon-pilot25k \
+  --candidates 25000 \
+  --seed 7
+```
+
+Train the validation-selected Amazon ranker by replacing `--eval-split test`
+with `--eval-split val`, omitting `--load-models`, and using a validation
+results directory. Evaluate the frozen selection on the held-out pilot test:
+
+```bash
+python benchmark_rtj_stark.py \
+  --dataset amazon \
+  --data-root data/stark-amazon-pilot25k \
+  --artifacts artifacts/amazon_pilot25k \
+  --single-field-doc \
+  --encode-candidates-only \
+  --candidate-mode l12 \
+  --context-shape star \
+  --prediction-row task \
+  --context-expression hierarchical_relational \
+  --facts 8 \
+  --neighbor-fields 4 \
+  --eval-split test \
+  --test-queries 214 \
+  --train-fraction 0.25 \
+  --conditions linked \
+  --rerank-k 50 \
+  --listwise-negatives 12 \
+  --train-scope rank_head \
+  --rank-objective balanced_bce \
+  --epochs 12 \
+  --lr 0.0003 \
+  --residual-cap 0.0375 \
+  --model-dir artifacts/amazon_pilot25k/rtj_amazon_star_hrel_bce_val_25pct \
+  --load-models \
+  --results results/rtj_amazon_closed25k_star_hrel_bce_test214_25pct_cap0375 \
+  --save-scores
+```
+
 The implementation is [benchmark_rtj_stark.py](benchmark_rtj_stark.py). On
 macOS, where PyTorch lacks FlexAttention backward support on CPU/MPS, the
 script uses mathematically equivalent dense masked attention with the same
@@ -294,9 +430,11 @@ RT-J weights and masks.
 
 ## Scope of the claim
 
-This result establishes that an RT-J feature ranker can improve a completely
-fixed L12 candidate ordering without hybrid retrieval or post-hoc fusion. It
-does not establish a new state of the art, and one training seed is not enough
-to settle the size of the gain. Candidate coverage is also the largest
-remaining ceiling: improving retrieval may raise absolute scores, but that
-would be a separate experiment and cannot be credited to RT-J reranking.
+These experiments establish that an RT-J feature ranker can improve a
+completely fixed L12 candidate ordering without hybrid retrieval or post-hoc
+fusion. PrimeKG provides the official-split result; Amazon provides additional
+held-out evidence within a sampled universe. They do not establish a new state
+of the art, and one training seed is not enough to settle the size of either
+gain. Candidate coverage is also the largest remaining ceiling: improving
+retrieval may raise absolute scores, but that would be a separate experiment
+and cannot be credited to RT-J reranking.

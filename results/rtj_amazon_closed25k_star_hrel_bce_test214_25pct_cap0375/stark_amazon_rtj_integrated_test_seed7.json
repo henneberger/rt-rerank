@@ -1,0 +1,180 @@
+{
+  "config": {
+    "dataset": "amazon",
+    "data_root": "data/stark-amazon-pilot25k",
+    "artifacts": "artifacts/amazon_pilot25k",
+    "results": "results/rtj_amazon_closed25k_star_hrel_bce_test214_25pct_cap0375",
+    "train_fraction": 0.25,
+    "train_queries": null,
+    "eval_split": "test",
+    "test_queries": 214,
+    "candidate_k": 100,
+    "candidate_mode": "l12",
+    "rerank_k": 50,
+    "base_k": 200,
+    "seed_k": 12,
+    "graph_k": 200,
+    "bm25_k": 0,
+    "facts": 8,
+    "context_shape": "star",
+    "prediction_row": "task",
+    "context_expression": "hierarchical_relational",
+    "first_hop_edges": 8,
+    "second_hop_per_node": 2,
+    "max_graph_edges": 24,
+    "neighbor_fields": 4,
+    "single_field_doc": true,
+    "encode_batch_size": 1024,
+    "encode_candidates_only": true,
+    "candidate_limit": null,
+    "eligible_query_only": false,
+    "inspect_contexts": 3,
+    "epochs": 12,
+    "hard_negatives": 1,
+    "positives_per_query": 1,
+    "listwise_negatives": 12,
+    "listwise_batch_groups": 4,
+    "batch_pairs": 12,
+    "eval_batch": 32,
+    "lr": 0.0003,
+    "train_scope": "rank_head",
+    "rank_objective": "balanced_bce",
+    "residual_cap": 0.0375,
+    "fusion_alpha": 0.8,
+    "fusion_alphas": "",
+    "conditions": "linked",
+    "link_mode": "join",
+    "model_dir": "artifacts/amazon_pilot25k/rtj_amazon_star_hrel_bce_val_25pct",
+    "load_models": true,
+    "save_scores": true,
+    "device": "mps",
+    "seed": 7,
+    "embedding_model": "sentence-transformers/all-MiniLM-L12-v2",
+    "checkpoint": "stanford-star/rt-j/regression"
+  },
+  "dataset": {
+    "name": "STaRK-AMAZON",
+    "queries": 214,
+    "nodes": 88626,
+    "edges": 149257,
+    "candidate_hit@100": 0.9299065420560748,
+    "candidate_recall@100": 0.9205607476635514
+  },
+  "metrics": {
+    "l12_initial": {
+      "mrr@10": 0.5222593087079068,
+      "hit@10": 0.7476635514018691,
+      "recall@10": 0.7176791277258566,
+      "ndcg@10": 0.5616470472769638,
+      "hit@1": 0.4205607476635514,
+      "hit@5": 0.6682242990654206,
+      "recall@20": 0.8161993769470405,
+      "mrr": 0.5311684919222194
+    },
+    "rtj_fk_relational": {
+      "mrr@10": 0.5371272808188696,
+      "hit@10": 0.7429906542056075,
+      "recall@10": 0.7130062305295949,
+      "ndcg@10": 0.5712412037317126,
+      "hit@1": 0.4439252336448598,
+      "hit@5": 0.6635514018691588,
+      "recall@20": 0.8138629283489096,
+      "mrr": 0.5464226820777207
+    }
+  },
+  "metrics_given_candidate_hit": {
+    "l12_initial": {
+      "mrr@10": 0.5616255882587541,
+      "hit@10": 0.8040201005025126,
+      "recall@10": 0.7717755443886097,
+      "ndcg@10": 0.6039822518455792,
+      "hit@1": 0.45226130653266333,
+      "hit@5": 0.7185929648241206,
+      "recall@20": 0.8777219430485762,
+      "mrr": 0.5712063179465072
+    },
+    "rtj_fk_relational": {
+      "mrr@10": 0.5776142617851161,
+      "hit@10": 0.7989949748743719,
+      "recall@10": 0.766750418760469,
+      "ndcg@10": 0.6142995859225453,
+      "hit@1": 0.47738693467336685,
+      "hit@5": 0.7135678391959799,
+      "recall@20": 0.8752093802345058,
+      "mrr": 0.5876103214303128
+    }
+  },
+  "paired_tests": {},
+  "context_examples": [
+    {
+      "query_id": 8633,
+      "query": "I'm looking for a swim training snorkel that has a noticeable difference in fit with and without a swimming cap. The one I currently have always needs tape to keep it steady. Any suggestions?",
+      "candidate_id": 83067,
+      "candidate": "MP Michael Phelps Focus Restrictor, Neon",
+      "relevant": true,
+      "selected_directed_facts": [
+        "outgoing relation: this entity also_view POWERBREATHER Sport",
+        "outgoing relation: this entity also_view FINIS Snorkel Dry Top",
+        "incoming relation: Aqua Sphere Michael Phelps Race Swim Cap also_view this entity",
+        "incoming relation: MP Michael Phelps Focus Swim Snorkel also_view this entity",
+        "outgoing relation: this entity also_buy Kraken Aquatics Swimmer's Snorkel with Comfortable Silicone Mouthpiece and One-Way Purge Valve for Swimming Gear, Training and Therapy | Blue",
+        "outgoing relation: this entity also_buy MP Michael Phelps Focus Swim Snorkel",
+        "outgoing relation: this entity also_buy Speedo Liquid Comfort Nose Clip",
+        "outgoing relation: this entity also_buy Aqua Sphere Michael Phelps K180 goggles"
+      ],
+      "flat_edge_parents": [],
+      "relational_edge_parents": [
+        "candidate node",
+        "neighbor entity node"
+      ]
+    },
+    {
+      "query_id": 291,
+      "query": "Can you suggest a digital compass with dual alarms available on Amazon?",
+      "candidate_id": 23465,
+      "candidate": "Digital Compass Clip-blue",
+      "relevant": true,
+      "selected_directed_facts": [],
+      "flat_edge_parents": [],
+      "relational_edge_parents": [
+        "candidate node",
+        "neighbor entity node"
+      ]
+    },
+    {
+      "query_id": 711,
+      "query": "Looking for a hands-free fitness watch with reliable satellite connectivity and accurate tracking for running sessions. Can you suggest one?",
+      "candidate_id": 52945,
+      "candidate": "Polar V800 GPS Sports Watch",
+      "relevant": true,
+      "selected_directed_facts": [
+        "outgoing relation: this entity also_view TomTom Multi-Sport GPS Watch with Heart Rate Monitor, Grey",
+        "outgoing relation: this entity also_view Polar 91047327 Speed and Cadence Sensor Bluetooth Smart Set",
+        "outgoing relation: this entity also_buy Polar Adjustable Front Bike Mount, Black",
+        "outgoing relation: this entity also_buy Polar 91047327 Speed and Cadence Sensor Bluetooth Smart Set",
+        "outgoing relation: this entity also_buy Profile Designs Aero HC System, Clear",
+        "outgoing relation: this entity also_buy Polar Bluetooth Stride Sensor",
+        "outgoing relation: this entity also_buy Polar H7 Bluetooth Heart Rate Sensor & Fitness Tracker"
+      ],
+      "flat_edge_parents": [],
+      "relational_edge_parents": [
+        "candidate node",
+        "neighbor entity node"
+      ]
+    }
+  ],
+  "context_audit": {
+    "queries": 733,
+    "mean_query_clauses": 2.9249658935879945,
+    "candidates": 10861,
+    "mean_candidate_chunks": 1.0,
+    "chunk_schema_counts": {
+      "complete entity document": 10861,
+      "fine detail chunk": 0,
+      "medium detail chunk": 0,
+      "coarse detail chunk": 0
+    }
+  },
+  "elapsed_seconds": 138.65126299858093,
+  "score_file": "results/rtj_amazon_closed25k_star_hrel_bce_test214_25pct_cap0375/stark_amazon_rtj_scores_test_seed7.npz"
+}

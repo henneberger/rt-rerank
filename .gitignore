@@ -9,5 +9,7 @@ __pycache__/
 results/*
 !results/rtj_prime_absa_task_listwise_test01_cap075_5pct/
 !results/rtj_prime_absa_task_listwise_test01_cap075_5pct/**
+!results/rtj_amazon_closed25k_star_hrel_bce_test214_25pct_cap0375/
+!results/rtj_amazon_closed25k_star_hrel_bce_test214_25pct_cap0375/**
 sweep_candidates.py
 sweep_hybrid_candidates.py
