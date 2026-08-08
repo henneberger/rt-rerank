@@ -1,0 +1,166 @@
+{
+  "config": {
+    "dataset": "prime",
+    "data_root": "data/stark-prime",
+    "artifacts": "artifacts",
+    "results": "results/rtj_prime_absa_task_listwise_test01_cap075_5pct",
+    "train_fraction": 0.05,
+    "train_queries": null,
+    "eval_split": "test-0.1",
+    "test_queries": 100000,
+    "candidate_k": 100,
+    "candidate_mode": "l12",
+    "rerank_k": 100,
+    "base_k": 200,
+    "seed_k": 12,
+    "graph_k": 200,
+    "bm25_k": 0,
+    "facts": 5,
+    "context_shape": "star",
+    "prediction_row": "task",
+    "first_hop_edges": 8,
+    "second_hop_per_node": 2,
+    "max_graph_edges": 24,
+    "neighbor_fields": 2,
+    "single_field_doc": false,
+    "encode_batch_size": 256,
+    "encode_candidates_only": false,
+    "inspect_contexts": 3,
+    "epochs": 5,
+    "hard_negatives": 1,
+    "positives_per_query": 1,
+    "listwise_negatives": 8,
+    "listwise_batch_groups": 4,
+    "batch_pairs": 12,
+    "eval_batch": 64,
+    "lr": 0.0003,
+    "train_scope": "rank_head",
+    "rank_objective": "listwise",
+    "residual_cap": 0.075,
+    "fusion_alpha": 0.8,
+    "fusion_alphas": "",
+    "conditions": "linked",
+    "link_mode": "join",
+    "model_dir": "artifacts/rtj_prime_absa_task_listwise_val_5pct",
+    "load_models": true,
+    "save_scores": true,
+    "device": "mps",
+    "seed": 7,
+    "embedding_model": "sentence-transformers/all-MiniLM-L12-v2",
+    "checkpoint": "stanford-star/rt-j/regression"
+  },
+  "dataset": {
+    "name": "STaRK-PRIME",
+    "queries": 280,
+    "nodes": 129375,
+    "edges": 8100498,
+    "candidate_hit@100": 0.43214285714285716,
+    "candidate_recall@100": 0.35426863810792386
+  },
+  "metrics": {
+    "l12_initial": {
+      "mrr@10": 0.1387046485260771,
+      "hit@10": 0.26071428571428573,
+      "recall@10": 0.19312469276754993,
+      "ndcg@10": 0.13628845356345107,
+      "hit@1": 0.08214285714285714,
+      "hit@5": 0.21428571428571427,
+      "recall@20": 0.22997202202559344,
+      "mrr": 0.1451257572479929
+    },
+    "rtj_fk_relational": {
+      "mrr@10": 0.15419359410430838,
+      "hit@10": 0.2642857142857143,
+      "recall@10": 0.19756573783359496,
+      "ndcg@10": 0.14487821655945063,
+      "hit@1": 0.10357142857142858,
+      "hit@5": 0.21428571428571427,
+      "recall@20": 0.2580726713762428,
+      "mrr": 0.16173679633947147
+    }
+  },
+  "metrics_given_candidate_hit": {
+    "l12_initial": {
+      "mrr@10": 0.32096943460579824,
+      "hit@10": 0.6033057851239669,
+      "recall@10": 0.44690011549515685,
+      "ndcg@10": 0.3153782396509612,
+      "hit@1": 0.19008264462809918,
+      "hit@5": 0.49586776859504134,
+      "recall@20": 0.5321666625385634,
+      "mrr": 0.3358281985903967
+    },
+    "rtj_fk_relational": {
+      "mrr@10": 0.3568116227207136,
+      "hit@10": 0.6115702479338843,
+      "recall@10": 0.4571769139950958,
+      "ndcg@10": 0.3352553771623651,
+      "hit@1": 0.2396694214876033,
+      "hit@5": 0.49586776859504134,
+      "recall@20": 0.5971929585565948,
+      "mrr": 0.374266966735967
+    }
+  },
+  "paired_tests": {},
+  "context_examples": [
+    {
+      "query_id": 9,
+      "query": "Which gene or protein is engaged in DCC-mediated attractive signaling, can bind to actin filaments, and belongs to the actin-binding LIM protein family?",
+      "candidate_id": 4815,
+      "candidate": "ABLIM1",
+      "relevant": true,
+      "selected_directed_facts": [
+        "incoming relation: DCC mediated attractive signaling interacts with this entity",
+        "outgoing relation: this entity interacts with DCC mediated attractive signaling",
+        "incoming relation: actin filament binding interacts with this entity",
+        "incoming relation: actin cytoskeleton interacts with this entity",
+        "outgoing relation: this entity interacts with actin filament binding"
+      ],
+      "flat_edge_parents": [],
+      "relational_edge_parents": [
+        "candidate node",
+        "neighbor entity node"
+      ]
+    },
+    {
+      "query_id": 26,
+      "query": "What subtype of primary central nervous system lymphoma arises primarily in the cerebral hemispheres as a distinct neuropathological condition?",
+      "candidate_id": 96332,
+      "candidate": "cerebral lymphoma",
+      "relevant": true,
+      "selected_directed_facts": [
+        "outgoing relation: this entity parent-child primary central nervous system lymphoma",
+        "incoming relation: primary central nervous system lymphoma parent-child this entity",
+        "outgoing relation: this entity parent-child cerebral hemisphere cancer",
+        "incoming relation: cerebral hemisphere cancer parent-child this entity"
+      ],
+      "flat_edge_parents": [],
+      "relational_edge_parents": [
+        "candidate node",
+        "neighbor entity node"
+      ]
+    },
+    {
+      "query_id": 88,
+      "query": "What condition related to syphilis might necessitate treatment using Procaine benzylpenicillin for a patient?",
+      "candidate_id": 84178,
+      "candidate": "congenital syphilis",
+      "relevant": true,
+      "selected_directed_facts": [
+        "incoming relation: syphilis parent-child this entity",
+        "incoming relation: Procaine benzylpenicillin indication this entity",
+        "outgoing relation: this entity parent-child syphilis",
+        "outgoing relation: this entity indication Procaine benzylpenicillin",
+        "incoming relation: Benzylpenicillin indication this entity"
+      ],
+      "flat_edge_parents": [],
+      "relational_edge_parents": [
+        "candidate node",
+        "neighbor entity node"
+      ]
+    }
+  ],
+  "context_audit": {},
+  "elapsed_seconds": 160.25100803375244,
+  "score_file": "results/rtj_prime_absa_task_listwise_test01_cap075_5pct/stark_prime_rtj_scores_seed7.npz"
+}

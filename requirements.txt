@@ -1,0 +1,6 @@
+bm25s>=0.2,<0.3
+numpy
+pandas
+scikit-learn
+sentence-transformers
+torch

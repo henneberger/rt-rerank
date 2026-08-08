@@ -1,0 +1,13 @@
+.venv/
+.idea/
+data/
+artifacts/
+upstream-stark/
+vendor/
+__pycache__/
+*.pyc
+results/*
+!results/rtj_prime_absa_task_listwise_test01_cap075_5pct/
+!results/rtj_prime_absa_task_listwise_test01_cap075_5pct/**
+sweep_candidates.py
+sweep_hybrid_candidates.py
