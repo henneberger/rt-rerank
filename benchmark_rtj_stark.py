@@ -114,6 +114,8 @@ SCHEMA_COLUMNS = [
     "medium detail chunk", "coarse detail chunk", "neighbor detail",
     "relation label", "relation direction",
     "query chunk similarity",
+    "normalized BM25 candidate document relevance",
+    "normalized BM25 linked entity relevance",
 ]
 
 
@@ -191,9 +193,8 @@ def entity_text_hierarchy(info: dict[str, Any]) -> list[tuple[int, str]]:
             if not (text in seen or seen.add(text))]
 
 
-def retrieve_bm25(queries: list[str], node_info: dict[int, dict[str, Any]],
-                  k: int) -> tuple[np.ndarray, np.ndarray]:
-    cache = pathlib.Path("artifacts/bm25_prime_positions")
+def load_bm25_index(node_info: dict[int, dict[str, Any]], cache: pathlib.Path):
+    """Load or build a full-document BM25 index for retrieval or features."""
     docs = [entity_document(node_info[i]) for i in range(len(node_info))]
     retriever = bm25s.BM25()
     if cache.exists():
@@ -203,8 +204,49 @@ def retrieve_bm25(queries: list[str], node_info: dict[int, dict[str, Any]],
         print("indexing official-style PrimeKG documents with bm25s")
         retriever.index(bm25s.tokenize(docs))
         retriever.save(cache)
+    return retriever
+
+
+def retrieve_bm25(queries: list[str], node_info: dict[int, dict[str, Any]],
+                  k: int, cache: pathlib.Path | None = None,
+                  ) -> tuple[np.ndarray, np.ndarray]:
+    cache = cache or pathlib.Path("artifacts/bm25_prime_positions")
+    retriever = load_bm25_index(node_info, cache)
     ids, scores = retriever.retrieve(bm25s.tokenize(queries), k=k)
     return np.asarray(ids, np.int32), np.asarray(scores, np.float32)
+
+
+def score_bm25_context(
+    queries: list[str], node_info: dict[int, dict[str, Any]],
+    needed_by_query: list[set[int]], cache: pathlib.Path,
+) -> dict[tuple[int, int], float]:
+    """Score only context nodes while retaining corpus-wide BM25 statistics.
+
+    Each query is scored against the full index, but only nodes present in its
+    frozen reranking records are retained. Log normalization by the query's
+    corpus maximum maps non-negative BM25 scores into [0, 1].
+    """
+    retriever = load_bm25_index(node_info, cache)
+    tokenized = bm25s.tokenize(
+        queries, return_ids=False, show_progress=False, allow_empty=True,
+    )
+    result: dict[tuple[int, int], float] = {}
+    print(f"scoring BM25 context features for {len(queries):,} queries")
+    for qi, (tokens, needed) in enumerate(zip(tokenized, needed_by_query)):
+        if not needed:
+            continue
+        if not tokens:
+            result.update(((qi, node), 0.0) for node in needed)
+            continue
+        all_scores = np.asarray(retriever.get_scores(tokens), np.float32)
+        denominator = float(np.log1p(max(0.0, float(all_scores.max()))))
+        nodes = np.fromiter(sorted(needed), dtype=np.int32)
+        values = np.maximum(all_scores[nodes], 0.0)
+        values = (np.log1p(values) / denominator if denominator > 0 else
+                  np.zeros_like(values))
+        result.update(((qi, int(node)), float(value))
+                      for node, value in zip(nodes, values))
+    return result
 
 
 def encode_raw(model: SentenceTransformer, texts: list[str], batch_size: int = 256) -> np.ndarray:
@@ -531,6 +573,8 @@ def build_context(
     candidate_chunk_embs: list[tuple[int, np.ndarray, float | None]] | None = None,
     neighbor_fields: int = 1,
     relation_embeddings: tuple[np.ndarray, np.ndarray] | None = None,
+    candidate_bm25_score: float | None = None,
+    fact_bm25_scores: list[float] | None = None,
 ) -> Context:
     c = Context([], [], [], [], [], [], [], [], [])
 
@@ -563,6 +607,10 @@ def build_context(
     for offset, value in enumerate(candidate_features or []):
         add(candidate_node, [], 2 + offset, SEM_NUMBER,
             table=2 if prediction_row == "task" else 0, number=float(value))
+    if candidate_bm25_score is not None:
+        add(candidate_node, [], 33, SEM_NUMBER,
+            table=2 if prediction_row == "task" else 0,
+            number=float(candidate_bm25_score))
     for index, (column, chunk_emb, chunk_score) in enumerate(candidate_chunk_embs or []):
         chunk_node = 2_200_000 + index
         add(chunk_node, [candidate_node], column, SEM_TEXT, table=5,
@@ -595,6 +643,10 @@ def build_context(
                 add(edge_node, edge_parents, 10 + offset, SEM_NUMBER,
                     table=3 if prediction_row == "task" else 0,
                     number=float(value))
+        if fact_bm25_scores is not None:
+            add(neighbor_node, [], 34, SEM_NUMBER,
+                table=2 if prediction_row == "task" else 0,
+                number=float(fact_bm25_scores[i]))
         for field in range(min(neighbor_fields, raw_fields.shape[1])):
             if present[neighbor, field]:
                 add(neighbor_node, [], 1 if field == 0 else 29, SEM_TEXT,
@@ -610,6 +662,8 @@ def build_subgraph_context(
     candidate_features: list[float], fact_features: list[list[float]],
     neighbor_fields: int,
     prediction_row: str = "candidate",
+    candidate_bm25_score: float | None = None,
+    fact_bm25_scores: list[float] | None = None,
 ) -> Context:
     """Build entity rows plus edge-table rows with real endpoint foreign keys."""
     c = Context([], [], [], [], [], [], [], [], [])
@@ -640,6 +694,9 @@ def build_subgraph_context(
                 text=raw_fields[candidate, field])
     for offset, value in enumerate(candidate_features):
         add(entity_node(candidate), [], 2 + offset, 1, SEM_NUMBER, number=float(value))
+    if candidate_bm25_score is not None:
+        add(entity_node(candidate), [], 33, 1, SEM_NUMBER,
+            number=float(candidate_bm25_score))
 
     # One entity row per unique graph node. Repeated edges point to the same
     # row identity instead of duplicating a neighbor cell for every fact.
@@ -659,6 +716,9 @@ def build_subgraph_context(
         for offset, value in enumerate(fact_features[index]):
             add(edge_node, parents, 10 + offset, 2, SEM_NUMBER, number=float(value))
         add(edge_node, parents, 20, 2, SEM_NUMBER, number=fact.hop / 2.0)
+        if fact_bm25_scores is not None:
+            add(edge_node, parents, 34, 2, SEM_NUMBER,
+                number=float(fact_bm25_scores[index]))
     return c
 
 
@@ -713,14 +773,16 @@ class RTJRankingHead(torch.nn.Module):
     than a post-hoc interpolation of separately ranked result lists.
     """
 
-    def __init__(self, rt_model, residual_cap: float = 0.05):
+    def __init__(self, rt_model, residual_cap: float = 0.05,
+                 bm25_context: bool = False):
         super().__init__()
         self.rt = rt_model
         self.residual_cap = residual_cap
+        self.bm25_context = bm25_context
         for parameter in self.rt.parameters():
             parameter.requires_grad = False
         self.ranking_head = torch.nn.Sequential(
-            torch.nn.Linear(512 + 8, 128), torch.nn.GELU(),
+            torch.nn.Linear(512 + 8 + int(bm25_context), 128), torch.nn.GELU(),
             torch.nn.Linear(128, 1),
         )
         torch.nn.init.zeros_(self.ranking_head[-1].weight)
@@ -734,11 +796,16 @@ class RTJRankingHead(torch.nn.Module):
         sort_idxs = sort_keys.argsort(dim=-1, stable=True)
         sorted_targets = batch["is_targets"].gather(1, sort_idxs)
         target_embedding = (embeddings * sorted_targets[..., None]).sum(dim=1)
-        explicit = torch.zeros(len(contexts), 8, device=target_embedding.device)
+        explicit = torch.zeros(
+            len(contexts), 8 + int(self.bm25_context),
+            device=target_embedding.device,
+        )
         for row, context in enumerate(contexts):
             for col, value in zip(context.col, context.number):
                 if 2 <= col <= 9:
                     explicit[row, col - 2] = value
+                elif self.bm25_context and col == 33:
+                    explicit[row, 8] = value
         return torch.cat([target_embedding, explicit], dim=-1)
 
     def score_rank_features(self, features: torch.Tensor) -> torch.Tensor:
@@ -779,12 +846,12 @@ def configure_train_scope(model, scope: str) -> None:
 def train_rtj(
     linked: bool, pairs: list[tuple[Context, Context]], device: str,
     epochs: int, batch_pairs: int, lr: float, train_scope: str = "full",
-    residual_cap: float = 0.05,
+    residual_cap: float = 0.05, bm25_context: bool = False,
 ):
     model, config = load_rt_model(CHECKPOINT, device=device)
     assert config["embedding_model"] == "all-MiniLM-L12-v2"
     if train_scope == "rank_head":
-        model = RTJRankingHead(model, residual_cap).to(device)
+        model = RTJRankingHead(model, residual_cap, bm25_context).to(device)
     configure_train_scope(model, train_scope)
     optimizer = torch.optim.AdamW(
         [p for p in model.parameters() if p.requires_grad], lr=lr, weight_decay=0.01
@@ -814,12 +881,13 @@ def train_rtj_listwise(
     device: str, epochs: int, batch_groups: int, lr: float,
     train_scope: str = "full", residual_cap: float = 0.05,
     rank_objective: str = "listwise",
+    bm25_context: bool = False,
 ):
     """Multi-positive listwise loss over every official answer for each query."""
     model, config = load_rt_model(CHECKPOINT, device=device)
     assert config["embedding_model"] == "all-MiniLM-L12-v2"
     if train_scope == "rank_head":
-        model = RTJRankingHead(model, residual_cap).to(device)
+        model = RTJRankingHead(model, residual_cap, bm25_context).to(device)
     configure_train_scope(model, train_scope)
     optimizer = torch.optim.AdamW(
         [p for p in model.parameters() if p.requires_grad], lr=lr, weight_decay=0.01
@@ -968,6 +1036,10 @@ def main() -> None:
     parser.add_argument("--graph-k", type=int, default=200)
     parser.add_argument("--bm25-k", type=int, default=0,
                         help="add this many official BM25 candidates to the RRF union")
+    parser.add_argument(
+        "--bm25-context", action="store_true",
+        help="add BM25 candidate/neighbor scores as RT-J features only",
+    )
     parser.add_argument("--facts", type=int, default=5)
     parser.add_argument("--context-shape", choices=("star", "subgraph"), default="star",
                         help="one-hop fact star or RT-style query-ranked two-hop BFS")
@@ -1131,7 +1203,10 @@ def main() -> None:
 
     lexical = None
     if args.bm25_k:
-        lexical, _ = retrieve_bm25(queries, raw_node_info, args.bm25_k)
+        lexical, _ = retrieve_bm25(
+            queries, raw_node_info, args.bm25_k,
+            args.artifacts / f"bm25_{args.dataset}_positions",
+        )
 
     if args.candidate_mode == "l12":
         if lexical is not None:
@@ -1242,6 +1317,20 @@ def main() -> None:
                               dir_raw, edge_type_dict, args.facts)
             for key in all_keys
         }
+    bm25_context_scores: dict[tuple[int, int], float] = {}
+    if args.bm25_context:
+        needed_by_query = [set() for _ in queries]
+        for (qi, candidate), facts in selected_facts.items():
+            needed_by_query[qi].add(candidate)
+            for fact in facts:
+                if isinstance(fact, GraphFact):
+                    needed_by_query[qi].update((fact.source, fact.target))
+                else:
+                    needed_by_query[qi].add(fact[2])
+        bm25_context_scores = score_bm25_context(
+            queries, raw_node_info, needed_by_query,
+            args.artifacts / f"bm25_{args.dataset}_positions",
+        )
     if args.encode_candidates_only:
         context_entities = sorted({
             node
@@ -1289,6 +1378,7 @@ def main() -> None:
             math.log1p(out_degree) / 20.0, math.log1p(in_degree) / 20.0,
         ]
         per_fact_features = []
+        per_fact_bm25 = []
         for fact in selected_facts[key]:
             if isinstance(fact, GraphFact):
                 endpoint_similarity = max(
@@ -1301,6 +1391,10 @@ def main() -> None:
                     float(rel_norm[fact.relation] @ query_norm[qi]),
                     0.0,  # processed PrimeKG is reverse-symmetrized
                 ])
+                per_fact_bm25.append(max(
+                    bm25_context_scores.get((qi, fact.source), 0.0),
+                    bm25_context_scores.get((qi, fact.target), 0.0),
+                ))
             else:
                 direction, rel_id, neighbor, text_value = fact
                 direction_id = 0 if direction == "outgoing" else 1
@@ -1310,11 +1404,18 @@ def main() -> None:
                     float(rel_norm[rel_id] @ query_norm[qi]),
                     float(dir_norm[direction_id] @ query_norm[qi]),
                 ])
+                per_fact_bm25.append(
+                    bm25_context_scores.get((qi, neighbor), 0.0)
+                )
+        candidate_bm25 = (bm25_context_scores.get((qi, cand), 0.0)
+                          if args.bm25_context else None)
+        fact_bm25 = per_fact_bm25 if args.bm25_context else None
         if args.context_shape == "subgraph":
             return build_subgraph_context(
                 query_raw[qi], cand, selected_facts[key], fact_emb, raw_fields,
                 present, schema_emb, linked, candidate_features,
                 per_fact_features, args.neighbor_fields, args.prediction_row,
+                candidate_bm25, fact_bm25,
             )
         hierarchy_rows: list[tuple[int, np.ndarray, float | None]] = [
             (column, vector, None)
@@ -1335,6 +1436,7 @@ def main() -> None:
             4 if args.context_expression == "hierarchical_relational" else 1,
             ((rel_raw, dir_raw)
              if args.context_expression == "hierarchical_relational" else None),
+            candidate_bm25, fact_bm25,
         )
 
     context_audit: dict[str, Any] = hierarchy_audit
@@ -1430,7 +1532,9 @@ def main() -> None:
             model, checkpoint_config = load_rt_model(CHECKPOINT, device=args.device)
             assert checkpoint_config["embedding_model"] == "all-MiniLM-L12-v2"
             if args.train_scope == "rank_head":
-                model = RTJRankingHead(model, args.residual_cap).to(args.device)
+                model = RTJRankingHead(
+                    model, args.residual_cap, args.bm25_context,
+                ).to(args.device)
             model.load_state_dict(torch.load(state_path, map_location=args.device))
             model.eval()
             print(f"loaded fine-tuned model: {state_path}")
@@ -1438,12 +1542,13 @@ def main() -> None:
             model = train_rtj_listwise(
                 linked, train_listwise_groups, context, args.device, args.epochs,
                 args.listwise_batch_groups, args.lr, args.train_scope, args.residual_cap,
-                args.rank_objective,
+                args.rank_objective, args.bm25_context,
             )
         else:
             pairs = [(context(pos, linked), context(neg, linked)) for pos, neg in train_pair_keys]
             model = train_rtj(linked, pairs, args.device, args.epochs, args.batch_pairs,
-                              args.lr, args.train_scope, args.residual_cap)
+                              args.lr, args.train_scope, args.residual_cap,
+                              args.bm25_context)
             del pairs
         if state_path is not None and not args.load_models:
             torch.save(model.state_dict(), state_path)

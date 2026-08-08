@@ -125,6 +125,22 @@ These embeddings are not interchangeable with other MiniLM variants.
 Normalized copies are used only for cosine retrieval and similarity features;
 RT-J receives the original raw vectors expected by the checkpoint.
 
+## BM25 as an RT-J context feature
+
+`--bm25-context` adds lexical relevance without changing retrieval. The
+candidate set remains the exact frozen L12 top 100: BM25 cannot add, remove,
+or reorder candidates directly. Each RT-J record receives one corpus-normalized
+BM25 score for the candidate document and one score for each selected linked
+entity (at most five in the reported PrimeKG star context). These are numeric
+cells attached to the candidate and graph-neighbor rows, not a second result
+list or hybrid-search score.
+
+In a controlled 100-query PrimeKG validation run, adding only these BM25 cells
+to the 5%-training RT-J configuration changed MRR from **12.56% to 13.12%**,
+Hit@5 from **22% to 25%**, and Recall@20 from **25.95% to 28.83%**. This is a
+validation result, not the reported held-out PrimeKG score; a test run is still
+required before replacing the main result.
+
 ## Real benchmark contexts
 
 These are examples saved from the reported test run, not synthetic
@@ -246,27 +262,106 @@ score(product) = L12_similarity + 0.0375 * tanh(RT-J_feature_correction)
 The complete held-out result and per-candidate scores are saved in
 [results/rtj_amazon_closed25k_star_hrel_bce_test214_25pct_cap0375](results/rtj_amazon_closed25k_star_hrel_bce_test214_25pct_cap0375).
 
-### Real Amazon context
+### Amazon spot checks
 
-This example is saved from the held-out run:
+These examples come from the held-out run. Every displayed relation was
+checked against the processed edge list; none was generated from text.
+
+#### Direct relational win: ski goggles
+
+> What are some high-quality ski goggles that would complement my recently
+> purchased Dragon Alliance Goggle DX_Violet_Purple Ion?
+
+Gold candidate: `Dragon Alliance Rouge Ski Goggles`, moved from frozen L12
+rank **2** to RT-J rank **1**.
+
+Selected facts include:
+
+- `also_buy -> Dragon Alliance Goggle DX_Violet_Purple Ion`
+- `also_buy -> Dragon Alliance D1 OTG Structure Ski Goggles`
+- `also_buy -> Dragon Alliance Rogue Petal Ski Goggles`
+- `also_view -> Dragon Alliance Rogue Petal Ski Goggles`
+
+The graph contains a direct `also_buy` edge from the gold candidate to the
+exact product named in the query. This is the clearest qualitative example of
+relational evidence correcting the text-only order.
+
+#### Graph-rich knife versus graph-empty knife
+
+> What's a good neck knife for outdoor activities such as camping and fishing?
+> It needs to have a sharp blade, come with a protective case, and I'm okay if
+> it has a thicker handle.
+
+Gold candidate `Schrade SCHF46 Full Tang Neck Knife` moved from rank **13** to
+**8**. Its text describes a high-carbon blade, wrapped handle, sheath,
+camping, and outdoor survival. Its verified context includes:
+
+- `incoming also_view <- Schrade SCH406 Full Tang Fixed Blade Neck Knife`
+- `incoming also_view <- Rothco Neck Knife with Sheath`
+- `outgoing also_view -> Schrade SCHF55 Outdoor Survival/Camping Knife`
+- `outgoing also_view -> Schrade SCHF5SM Mini Neck Knife`
+
+A second gold answer, `Valor Neck Knife Tarpon Bay 6.5 in w/case`, moved from
+rank **15** to **40**. It has no graph facts and almost no stored metadata.
+RT-J therefore prefers the well-described, relationally supported gold answer;
+for the query as a whole, the first relevant result moves into the top 10.
+
+#### Semantically useful snorkel neighborhood
 
 > I'm looking for a swim training snorkel that has a noticeable difference in
 > fit with and without a swimming cap. The one I currently have always needs
 > tape to keep it steady. Any suggestions?
 
-Gold candidate: `MP Michael Phelps Focus Restrictor, Neon`.
+Gold candidate `MP Michael Phelps Focus Restrictor, Neon` moved from rank
+**17** to **13**. Its verified context includes:
 
-Selected graph facts include:
+- `incoming also_view <- Aqua Sphere Michael Phelps Race Swim Cap`
+- `incoming also_view <- MP Michael Phelps Focus Swim Snorkel`
+- `outgoing also_buy -> MP Michael Phelps Focus Swim Snorkel`
+- `outgoing also_view -> FINIS Snorkel Dry Top`
+- `outgoing also_buy -> Kraken Aquatics Swimmer's Snorkel`
 
-- `outgoing also_view: POWERBREATHER Sport`
-- `outgoing also_view: FINIS Snorkel Dry Top`
-- `incoming also_view: Aqua Sphere Michael Phelps Race Swim Cap`
-- `incoming also_view: MP Michael Phelps Focus Swim Snorkel`
-- `outgoing also_buy: MP Michael Phelps Focus Swim Snorkel`
+The neighborhood covers both unusual parts of the query: swim caps and
+training snorkels. The direction is sensible, although the answer remains
+outside the top 10.
 
-The relational context joins the product with both the swim-cap condition and
-closely related snorkel products instead of concatenating those facts into an
-unstructured retrieval document.
+#### Edge-free control
+
+> Can you suggest a digital compass with dual alarms available on Amazon?
+
+Gold candidate `Digital Compass Clip-blue` remains rank **4 -> 4** and has no
+selected graph facts. Its product text already contains an electronic compass,
+four alarms, dual-time mode, timer, and chronograph, so the ranker leaves a
+strong textual result alone.
+
+#### Genuine failure: precise dimensions get overridden
+
+> Looking for a carabiner clip around 9.1cm x 4cm x 0.8cm in size that opens
+> and closes with ease. It should also be suitable for outdoor activities like
+> hiking and camping.
+
+Frozen L12 ranks the gold `Climbing Hook Lock Carabiner Clip` first. Its stored
+size is `10 x 4 x 0.8cm`, and its description explicitly mentions smooth
+opening, hiking, and camping. RT-J moves it to rank **2** and instead ranks
+`Large Clip Hook Aluminum Carabiner` first, despite its `13.8 x 8.3 x 1cm`
+size and `NON LOAD BEARING` warning. Neither candidate has selected graph
+facts. This is a real case where the learned feature correction hurts a
+precise textual match.
+
+#### Context-selection limitation found by the audit
+
+The graph edges and FK links are valid, but the spot check exposed one
+implementation limitation. With candidate-only embedding enabled,
+context-only neighbor products are encoded after fact selection. Their titles
+therefore do not participate in the query-conditioned selection score, even
+though RT-J receives the selected fact text afterward.
+
+The water-purifier example illustrates the effect. Its gold `SteriPEN Ultra
+Portable Water Purifier` moves from rank **46** to **27** and receives useful
+facts involving `SteriPen Aqua UV Water Purifier`, `SteriPen Ultra`, and
+`Potable Aqua Water Purification Treatment`, but also weak facts involving
+insect repellent, a spoon, and trekking poles. Encoding neighbor titles before
+fact selection is the most direct next improvement.
 
 ### Amazon leaderboard reference
 
